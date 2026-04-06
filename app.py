@@ -1,0 +1,157 @@
+import io
+from datetime import date
+import streamlit as st
+from reportlab.lib.pagesizes import LETTER
+from reportlab.pdfgen import canvas
+from reportlab.lib.utils import ImageReader
+
+st.set_page_config(page_title="Proposal Generator", layout="centered")
+
+def money(x):
+    return f"${x:,.2f}"
+
+def wrap_text(text, max_chars=90):
+    words = text.split()
+    lines = []
+    current = ""
+    for word in words:
+        test = f"{current} {word}".strip()
+        if len(test) <= max_chars:
+            current = test
+        else:
+            lines.append(current)
+            current = word
+    if current:
+        lines.append(current)
+    return lines
+
+def build_pdf(data, logo_bytes=None):
+    buffer = io.BytesIO()
+    pdf = canvas.Canvas(buffer, pagesize=LETTER)
+    width, height = LETTER
+
+    y = height - 50
+
+    if logo_bytes:
+        try:
+            logo = ImageReader(io.BytesIO(logo_bytes))
+            pdf.drawImage(logo, 40, y - 35, width=140, height=45, preserveAspectRatio=True, mask='auto')
+            y -= 55
+        except Exception:
+            pass
+
+    pdf.setFont("Helvetica-Bold", 13)
+    pdf.drawString(40, y, data["company_name"])
+    y -= 18
+
+    pdf.setFont("Helvetica", 10)
+    pdf.drawString(40, y, data["company_address"])
+    y -= 14
+    pdf.drawString(40, y, data["company_phone"])
+    y -= 14
+    pdf.drawString(40, y, data["company_email"])
+    y -= 22
+
+    pdf.setFont("Helvetica-Bold", 10)
+    pdf.drawString(40, y, f"Bill to: {data['bill_to']}")
+    pdf.drawString(330, y, f"Proposal Date: {data['proposal_date']}")
+    y -= 24
+
+    pdf.setFont("Helvetica", 10)
+    for line in wrap_text(data["property_address"], 75):
+        pdf.drawString(40, y, line)
+        y -= 14
+    y -= 8
+
+    for i, item in enumerate(data["items"], start=1):
+        item_line = f"{item['date']}    {i}. {item['description']}"
+        for line in wrap_text(item_line, 90):
+            pdf.drawString(40, y, line)
+            y -= 14
+
+        if item.get("price") not in (None, 0):
+            pdf.drawRightString(570, y + 14, money(item["price"]))
+
+        if y < 70:
+            pdf.showPage()
+            y = height - 50
+            pdf.setFont("Helvetica", 10)
+
+    y -= 8
+    pdf.setFont("Helvetica-Bold", 11)
+    pdf.drawString(40, y, f"Total amount: {money(data['total_amount'])}")
+
+    pdf.save()
+    buffer.seek(0)
+    return buffer
+
+st.title("Construction Proposal Generator")
+
+st.subheader("Business Info")
+company_name = st.text_input("Company name", "Bethesda Construction")
+company_address = st.text_input("Company address", "3 Mid Circle Dr, Maryland Heights MO 63043")
+company_phone = st.text_input("Company phone", "314-303-6842")
+company_email = st.text_input("Company email", "Jvalladares1969@ymail.com")
+
+st.subheader("Logo")
+uploaded_logo = st.file_uploader("Upload logo (optional)", type=["png", "jpg", "jpeg"])
+
+st.subheader("Proposal Info")
+bill_to = st.text_input("Bill to")
+proposal_date = st.date_input("Proposal date", value=date.today())
+property_address = st.text_input("Property address")
+
+st.subheader("Work Items")
+num_items = st.number_input("Number of work items", min_value=1, max_value=20, value=2, step=1)
+
+items = []
+for i in range(int(num_items)):
+    st.markdown(f"**Item {i + 1}**")
+    c1, c2, c3 = st.columns([1, 3, 1])
+    with c1:
+        item_date = st.date_input(f"Date", value=date.today(), key=f"date_{i}")
+    with c2:
+        description = st.text_input(f"Description", key=f"desc_{i}")
+    with c3:
+        price = st.number_input(f"Price", min_value=0.0, value=0.0, step=50.0, key=f"price_{i}")
+
+    items.append({
+        "date": item_date.strftime("%m/%d/%Y"),
+        "description": description,
+        "price": price
+    })
+
+use_auto_total = st.checkbox("Auto-calculate total from item prices", value=True)
+
+if use_auto_total:
+    total_amount = sum(item["price"] for item in items)
+    st.write(f"**Total:** {money(total_amount)}")
+else:
+    total_amount = st.number_input("Manual total amount", min_value=0.0, value=1500.0, step=100.0)
+
+generate = st.button("Generate PDF")
+
+if generate:
+    logo_bytes = uploaded_logo.read() if uploaded_logo else None
+
+    proposal_data = {
+        "company_name": company_name,
+        "company_address": company_address,
+        "company_phone": company_phone,
+        "company_email": company_email,
+        "bill_to": bill_to,
+        "proposal_date": proposal_date.strftime("%m/%d/%Y"),
+        "property_address": property_address,
+        "items": items,
+        "total_amount": total_amount,
+    }
+
+    pdf_file = build_pdf(proposal_data, logo_bytes=logo_bytes)
+
+    safe_name = bill_to.strip().replace(" ", "_") if bill_to.strip() else "proposal"
+    st.download_button(
+        label="Download Proposal PDF",
+        data=pdf_file,
+        file_name=f"{safe_name}_proposal.pdf",
+        mime="application/pdf"
+    )
